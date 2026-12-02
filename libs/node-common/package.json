@@ -1,0 +1,13 @@
+{
+  "name": "@insure/common",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./testing": "./testing.js" },
+  "dependencies": {
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "zod": "^4.6.7"
+  }
+}

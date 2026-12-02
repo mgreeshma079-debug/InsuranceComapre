@@ -1,0 +1,7 @@
+# Union of all Python service requirements + dev/security tooling (installed into .venv by npm run setup)
+-r services/auth-service/requirements.txt
+-r services/quote-service/requirements.txt
+-r services/policy-service/requirements.txt
+-r services/claims-service/requirements.txt
+-r services/rag-service/requirements.txt
+pytest>=8.4

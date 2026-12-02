@@ -1,0 +1,16 @@
+{
+  "$comment": "Single source of truth for every runnable unit. Used by scripts/dev.mjs, scripts/test-all.mjs and scripts/health.mjs.",
+  "services": [
+    { "name": "api-gateway",          "lang": "node",   "port": 8080, "dir": "services/api-gateway",          "urlEnv": "GATEWAY_URL",      "why": "I/O-bound reverse proxy; JWT/JWKS verification with jose; huge middleware ecosystem" },
+    { "name": "auth-service",         "lang": "python", "port": 8001, "dir": "services/auth-service",         "urlEnv": "AUTH_URL",         "why": "Security-critical: mature crypto (cryptography, PyJWT), scrypt hashing, strict pydantic validation" },
+    { "name": "quote-service",        "lang": "python", "port": 8002, "dir": "services/quote-service",        "urlEnv": "QUOTE_URL",        "why": "Actuarial / premium rating engine: numeric code, future ML pricing models live in Python" },
+    { "name": "policy-service",       "lang": "python", "port": 8003, "dir": "services/policy-service",       "urlEnv": "POLICY_URL",       "why": "Domain-heavy lifecycle rules (issuance, coverage dates) with typed pydantic models" },
+    { "name": "claims-service",       "lang": "python", "port": 8004, "dir": "services/claims-service",       "urlEnv": "CLAIMS_URL",       "why": "Rule-based fraud scoring today, data-science / ML fraud models tomorrow" },
+    { "name": "rag-service",          "lang": "python", "port": 8005, "dir": "services/rag-service",          "urlEnv": "RAG_URL",          "why": "Retrieval + LLM orchestration (Azure AI Foundry); Python is the home of AI/ML tooling" },
+    { "name": "user-service",        "lang": "node",   "port": 8101, "dir": "services/user-service",         "urlEnv": "USER_URL",         "why": "Simple CRUD for profiles/KYC; JSON-in JSON-out" },
+    { "name": "catalog-service",      "lang": "node",   "port": 8102, "dir": "services/catalog-service",      "urlEnv": "CATALOG_URL",      "why": "Read-heavy product catalog, cache friendly, same language as the React front end" },
+    { "name": "payment-service",      "lang": "node",   "port": 8103, "dir": "services/payment-service",      "urlEnv": "PAYMENT_URL",      "why": "Payment-gateway SDKs (Razorpay/Stripe) are Node-first; webhook / idempotency heavy I/O" },
+    { "name": "notification-service", "lang": "node",   "port": 8104, "dir": "services/notification-service", "urlEnv": "NOTIFICATION_URL", "why": "Event fan-out (email/SMS/WhatsApp) is async I/O - Node event loop fits" },
+    { "name": "frontend",             "lang": "react",  "port": 5173, "dir": "frontend",                      "urlEnv": "FRONTEND_URL",     "why": "React SPA (Vite) - compare & buy UX" }
+  ]
+}

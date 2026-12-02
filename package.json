@@ -1,0 +1,26 @@
+{
+  "name": "insurecompare",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Policy-Bazaar style insurance aggregator - polyglot microservices (Node, FastAPI, React)",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "workspaces": [
+    "libs/node-common",
+    "services/api-gateway",
+    "services/user-service",
+    "services/catalog-service",
+    "services/payment-service",
+    "services/notification-service",
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/dev.mjs",
+    "test": "node scripts/test-all.mjs",
+    "test:svc": "node scripts/test-all.mjs",
+    "health": "node scripts/health.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "build:frontend": "npm run build -w frontend"
+  }
+}

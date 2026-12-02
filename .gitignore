@@ -1,0 +1,47 @@
+# ---- Secrets: never commit ----------------------------------------------------
+# Environment files (Azure AI key, internal token, bootstrap passwords). Only the template is tracked.
+.env
+.env.*
+!.env.example
+*.env
+# Local bootstrap logins written by npm run setup
+.local-credentials.txt
+# auth-service RSA signing keys and any other key material
+services/auth-service/keys/
+keys/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+# Cloud / tool credentials
+credentials.json
+secrets.json
+*.secret
+.azure/
+
+# ---- Local data (database-per-service SQLite files, may contain user data) ----
+data/
+*.sqlite
+*.sqlite-*
+*.db
+
+# ---- Dependencies and build output --------------------------------------------
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+coverage/
+*.log
+npm-debug.log*
+
+# ---- Editor / OS / agent local state ------------------------------------------
+.claude/settings.local.json
+.claude/state/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
