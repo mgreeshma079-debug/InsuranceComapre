@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, errorText, inr } from '../api.js';
+import { api, errorText, fileToBase64, inr, openFile } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Icon, { CATEGORY_META } from '../components/Icon.jsx';
 import { Badge, Empty, Skeleton } from '../components/ui.jsx';
 import AskPanel from '../components/AskPanel.jsx';
+import ClaimAssistant from '../components/ClaimAssistant.jsx';
+import KycCard from '../components/KycCard.jsx';
 
 const TABS = [['Policies', 'shield'], ['Claims', 'claim'], ['Payments', 'card'], ['Notifications', 'bell'], ['Profile', 'user']];
-const CLAIM_TYPES = ['hospitalisation', 'accident', 'theft', 'death', 'trip_cancellation', 'medical_emergency', 'other'];
 const CLAIM_STEPS = { SUBMITTED: 1, FLAGGED: 1, APPROVED: 2, REJECTED: 2, SETTLED: 3 };
-const today = () => new Date().toISOString().slice(0, 10);
+const AI_VERDICT = { LIKELY_ELIGIBLE: ['Looks eligible', 'ok'], NEEDS_MORE_INFO: ['More information needed', 'warn'], NOT_ELIGIBLE: ['May not be covered', 'bad'] };
 const pretty = (s) => s.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 const ago = (ms) => {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -19,32 +20,58 @@ const ago = (ms) => {
   return new Date(ms).toLocaleDateString();
 };
 
-function ClaimForm({ policy, onDone, onCancel }) {
-  const [form, setForm] = useState({ claim_type: 'hospitalisation', incident_date: today(), claim_amount: '', description: '' });
-  const [error, setError] = useState(null);
+/** AI pre-check and uploaded documents on a claim (customer view; the final decision is the agent's). */
+function ClaimAiSummary({ claim }) {
+  const a = claim.ai_assessment;
+  if (!a && !claim.documents?.length) return null;
+  const [label, cls] = AI_VERDICT[a?.verdict] || [];
+  return (
+    <div className="ai-summary">
+      {a && <p className="small" style={{ margin: 0 }}><span className={`ai-pill ${cls}`}>AI pre-check: {label}</span> {a.customer_message}</p>}
+      {claim.documents?.length > 0 && (
+        <div className="chips" style={{ marginTop: '.5rem' }}>
+          {claim.documents.map((d) => (
+            <button type="button" key={d.id} className="chip doc-chip" onClick={() => openFile(`/claims/${claim.id}/documents/${d.id}`).catch(() => {})}>
+              <Icon name="doc" size={14} />{d.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const APPEAL_STATE = { OPEN: ['Appeal under review', 'warn'], UPHELD: ['Appeal upheld', 'ok'], DISMISSED: ['Appeal dismissed', 'bad'] };
+const canAddBills = (c) => c.kind !== 'SUPPLEMENTARY' && ['SUBMITTED', 'FLAGGED', 'APPROVED', 'SETTLED'].includes(c.status);
+const canAppeal = (c) => !c.appeal && (c.status === 'REJECTED' || (c.status === 'APPROVED' && c.approved_amount < c.claim_amount));
+
+/** Appeal a rejection or partial approval: a reason plus up to 2 new PDFs. A senior reviewer decides. */
+function AppealForm({ claim, onDone, onCancel }) {
+  const [reason, setReason] = useState('');
+  const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
   async function submit(e) {
     e.preventDefault();
-    setBusy(true);
+    setBusy(true); setError(null);
     try {
-      await api('/claims', { method: 'POST', body: { ...form, policy_id: policy.id, claim_amount: Number(form.claim_amount) } });
+      const docs = await Promise.all(files.map(async (f) => ({ filename: f.name, content_base64: await fileToBase64(f) })));
+      await api(`/claims/${claim.id}/appeal`, { method: 'POST', body: { reason, documents: docs } });
       onDone();
     } catch (err) { setError(err); } finally { setBusy(false); }
   }
-  const f = (k) => ({ id: `claim-${k}-${policy.id}`, value: form[k], onChange: (e) => setForm({ ...form, [k]: e.target.value }) });
   return (
-    <form className="form" onSubmit={submit} style={{ marginTop: '1.2rem', paddingTop: '1.2rem', borderTop: '1px dashed var(--line)' }}>
-      <h3>File a claim</h3>
-      <div className="row">
-        <label className="field">Claim type<select {...f('claim_type')}>{CLAIM_TYPES.map((t) => <option key={t} value={t}>{pretty(t)}</option>)}</select></label>
-        <label className="field">Incident date<input type="date" min={policy.start_date} max={today()} {...f('incident_date')} required /></label>
-        <label className="field">Amount (₹) <small>max {inr(policy.sum_insured)}</small><input type="number" min="1" max={policy.sum_insured} {...f('claim_amount')} required /></label>
-      </div>
-      <label className="field">What happened?<textarea minLength={10} placeholder="Describe the incident, hospital / garage name, documents you have…" {...f('description')} required /></label>
+    <form className="form appeal-form" onSubmit={submit}>
+      <h4 style={{ margin: 0 }}>Appeal this decision</h4>
+      <p className="small muted" style={{ margin: 0 }}>Explain why the decision should change and attach any new documents. A senior reviewer who did not make the first decision will look at it. You can appeal once, within 30 days.</p>
+      <label className="field">Why should the decision change?<textarea minLength={20} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. The medicines were prescribed by my treating doctor; the prescription is attached." required /></label>
+      <label className="field">New documents (PDF, up to 2, optional)
+        <input type="file" accept="application/pdf,.pdf" multiple onChange={(e) => setFiles([...e.target.files].slice(0, 2))} />
+      </label>
       {error && <div className="alert"><Icon name="alert" size={18} />{errorText(error)}</div>}
-      <div style={{ display: 'flex', gap: '.6rem' }}>
-        <button className="btn primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit claim'}</button>
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+      <div style={{ display: 'flex', gap: '.5rem' }}>
+        <button type="submit" className="btn primary small" disabled={busy || reason.trim().length < 20}>{busy ? 'Sending… (checking documents)' : 'Send appeal'}</button>
+        <button type="button" className="btn small" onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );
@@ -58,7 +85,7 @@ export default function Account() {
   const [askFor, setAskFor] = useState(null);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [pan, setPan] = useState('');
+  const [claimAction, setClaimAction] = useState(null); // { id, kind: 'more' | 'appeal' }
 
   const load = useCallback(async () => {
     try {
@@ -85,10 +112,6 @@ export default function Account() {
     e.preventDefault();
     const body = Object.fromEntries([...new FormData(e.target).entries()].filter(([, v]) => v));
     try { await api('/users/me', { method: 'PUT', body }); await load(); setError(null); flash('Profile saved'); } catch (err) { setError(err); }
-  };
-  const doKyc = async (e) => {
-    e.preventDefault();
-    try { await api('/users/me/kyc', { method: 'POST', body: { pan } }); await load(); setError(null); flash('KYC verified'); } catch (err) { setError(err); }
   };
 
   if (!data) {
@@ -145,17 +168,30 @@ export default function Account() {
                   {p.status === 'ACTIVE' && <div className="progress"><div className="small muted" style={{ marginBottom: 4 }}>Policy term {Math.round(elapsed)}% elapsed</div><div className="meter"><i style={{ width: `${Math.max(elapsed, 2)}%`, background: 'linear-gradient(90deg,var(--brand),var(--brand-2))' }} /></div></div>}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '.5rem' }}>
-                  {p.status === 'ACTIVE' && claimFor !== p.id && <button className="btn" onClick={() => setClaimFor(p.id)}><Icon name="claim" size={17} />File claim</button>}
-                  <button className="btn" onClick={() => setAskFor(askFor === p.id ? null : p.id)} aria-expanded={askFor === p.id}><Icon name="sparkle" size={17} />{askFor === p.id ? 'Close assistant' : 'Ask about this policy'}</button>
+                  {p.status === 'ACTIVE' && (
+                    <button type="button" className="btn" onClick={() => { setClaimFor(claimFor === p.id ? null : p.id); setAskFor(null); }} aria-expanded={claimFor === p.id}>
+                      <Icon name="claim" size={17} />{claimFor === p.id ? 'Close claim' : 'File claim'}
+                    </button>
+                  )}
+                  <button type="button" className="btn" onClick={() => { setAskFor(askFor === p.id ? null : p.id); setClaimFor(null); }} aria-expanded={askFor === p.id}><Icon name="sparkle" size={17} />{askFor === p.id ? 'Close assistant' : 'Ask about this policy'}</button>
                 </div>
               </div>
-              {claimFor === p.id && <ClaimForm policy={p} onCancel={() => setClaimFor(null)} onDone={() => { setClaimFor(null); setTab('Claims'); flash('Claim submitted. We will keep you posted.'); load(); }} />}
+              {claimFor === p.id && (
+                <AskPanel
+                  title={`File a claim on ${p.plan_name}`}
+                  subtitle="The assistant asks for each document, checks it, and pre-checks your claim. A claims agent makes the final decision."
+                  context={{ policy_id: p.id }}
+                  startClaim
+                  onClaimFiled={() => { flash('Claim submitted. We will keep you posted.'); load(); }}
+                />
+              )}
               {askFor === p.id && (
                 <AskPanel
                   title={`Ask about ${p.plan_name}`}
                   subtitle={`Answers use ${p.insurer}'s policy wording and your policy ${p.policy_number}.`}
                   context={{ policy_id: p.id }}
-                  suggestions={['What is not covered?', 'What are my waiting periods?', 'Which documents do I need to claim?']}
+                  suggestions={['What is not covered?', 'What are my waiting periods?', 'I want to file a claim']}
+                  onClaimFiled={() => { flash('Claim submitted. We will keep you posted.'); load(); }}
                 />
               )}
             </div>
@@ -169,13 +205,46 @@ export default function Account() {
           return (
             <div key={c.id} className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '.6rem' }}>
-                <div><h3 style={{ margin: 0 }}>{pretty(c.claim_type)} · {inr(c.claim_amount)}</h3><span className="small muted">{c.claim_number} · policy {c.policy_number} · incident {c.incident_date}</span></div>
+                <div>
+                  <h3 style={{ margin: 0 }}>{c.kind === 'SUPPLEMENTARY' ? 'Additional bills' : pretty(c.claim_type)} · {inr(c.claim_amount)}</h3>
+                  <span className="small muted">{c.claim_number} · policy {c.policy_number} · incident {c.incident_date}
+                    {c.parent_claim_number && <> · adds to {c.parent_claim_number}</>}</span>
+                </div>
                 <Badge status={c.status} />
               </div>
               <div className="timeline">{[1, 2, 3].map((i) => <i key={i} className={i <= stepN ? (c.status === 'REJECTED' && i === 2 ? 'bad' : 'on') : ''} />)}</div>
               <div className="small muted" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}><span>Submitted</span><span>Reviewed</span><span>Settled</span></div>
               {c.approved_amount && <p className="small" style={{ margin: '.7rem 0 0' }}>Approved amount: <b>{inr(c.approved_amount)}</b></p>}
               {c.reviewer_note && <p className="small muted" style={{ margin: '.3rem 0 0' }}>Reviewer note: {c.reviewer_note}</p>}
+              <ClaimAiSummary claim={c} />
+              {c.supplementary_claims?.length > 0 && (
+                <p className="small muted" style={{ margin: '.6rem 0 0' }}>Additional bills: {c.supplementary_claims.map((s) => `${s.claim_number} (${inr(s.claim_amount)}, ${pretty(s.status.toLowerCase())})`).join(' · ')}</p>
+              )}
+              {c.appeal && (() => {
+                const [label, cls] = APPEAL_STATE[c.appeal.status];
+                return (
+                  <div className="ai-summary">
+                    <span className={`ai-pill ${cls}`}>{label}</span>
+                    {c.appeal.status !== 'OPEN' && c.appeal.reviewer_note && <span className="small"> {c.appeal.reviewer_note}</span>}
+                    {c.appeal.status === 'UPHELD' && c.appeal.decided_amount && <span className="small"> · approved {inr(c.appeal.decided_amount)}</span>}
+                  </div>
+                );
+              })()}
+              {(canAddBills(c) || canAppeal(c)) && (
+                <div style={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap', marginTop: '.8rem' }}>
+                  {canAddBills(c) && <button type="button" className="btn small" onClick={() => setClaimAction(claimAction?.id === c.id && claimAction.kind === 'more' ? null : { id: c.id, kind: 'more' })}><Icon name="doc" size={15} />Add more bills</button>}
+                  {canAppeal(c) && <button type="button" className="btn small" onClick={() => setClaimAction(claimAction?.id === c.id && claimAction.kind === 'appeal' ? null : { id: c.id, kind: 'appeal' })}><Icon name="scale" size={15} />Appeal decision</button>}
+                </div>
+              )}
+              {claimAction?.id === c.id && claimAction.kind === 'more' && (
+                <div className="ask-a claim-flow" style={{ marginTop: '.8rem' }}>
+                  <p className="ask-answer">Have more expenses from this incident, like follow-up visits, medicines or further repairs? Tell me the amount, then upload the bills. I'll check them and send them to the claims team linked to {c.claim_number}.</p>
+                  <ClaimAssistant parentClaim={c} onDone={() => { flash('Additional bills submitted.'); load(); }} />
+                </div>
+              )}
+              {claimAction?.id === c.id && claimAction.kind === 'appeal' && (
+                <AppealForm claim={c} onCancel={() => setClaimAction(null)} onDone={() => { setClaimAction(null); flash('Appeal sent. A senior reviewer will look at it.'); load(); }} />
+              )}
             </div>
           );
         })}</div>)}
@@ -218,19 +287,7 @@ export default function Account() {
             </div>
             <button className="btn blue">Save changes</button>
           </form>
-          <form className="card form" onSubmit={doKyc}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h3 style={{ margin: 0 }}>KYC verification</h3><Badge status={data.profile.kyc_status} /></div>
-            <p className="muted small">KYC is mandatory for claims above ₹1 lakh. Your PAN is stored securely and always shown masked.</p>
-            {data.profile.pan ? (
-              <div className="alert info"><Icon name="check" size={18} />PAN on file: <b>{data.profile.pan}</b></div>
-            ) : (
-              <>
-                <label className="field">PAN number<input value={pan} onChange={(e) => setPan(e.target.value.toUpperCase())} placeholder="ABCDE1234F" maxLength={10} /></label>
-                <small className="muted">Fill in your name and date of birth first.</small>
-                <button className="btn primary">Verify KYC</button>
-              </>
-            )}
-          </form>
+          <KycCard profile={data.profile} onChange={load} />
         </div>
       )}
     </div>

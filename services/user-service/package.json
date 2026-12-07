@@ -8,6 +8,7 @@
     "test": "node --test \"test/**/*.test.js\""
   },
   "dependencies": {
-    "@insure/common": "*"
+    "@insure/common": "*",
+    "unpdf": "2.2.1"
   }
 }

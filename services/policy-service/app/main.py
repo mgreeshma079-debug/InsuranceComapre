@@ -12,6 +12,7 @@ from fastapi import Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from insure_common import CurrentUser, HttpError, call_service, create_app, db, is_staff, log, notify, require_roles, require_user
+from insure_common import kyc
 
 SERVICE = "policy-service"
 DB = db.db_path(str(Path(__file__).resolve().parent.parent))
@@ -88,8 +89,13 @@ def fetch_quote(quote_id: str, user: CurrentUser, request_id: str) -> dict:
     return call_service(QUOTE_URL, f"/quotes/{quote_id}", user=user, request_id=request_id)
 
 
+def fetch_kyc_status(user: CurrentUser, request_id: str) -> str:
+    return kyc.kyc_status(user, request_id)
+
+
 @app.post("/policies", status_code=201)
 def create_policy(body: CreatePolicyIn, request: Request, user: CurrentUser = Depends(require_roles("customer"))):
+    kyc.ensure_verified(fetch_kyc_status(user, request.state.request_id))  # KYC before buying
     quote = fetch_quote(body.quote_id, user, request.state.request_id)
     if quote["expired"]:
         raise HttpError(410, "quote_expired")

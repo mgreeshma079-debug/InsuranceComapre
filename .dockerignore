@@ -1,0 +1,52 @@
+# Build context is the repo root. Keep secrets, local state and host-built artefacts OUT of every image.
+
+# ---- Secrets (never in an image) ----
+.env
+.env.*
+*.env
+.local-credentials.txt
+**/keys/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+credentials.json
+secrets.json
+*.secret
+.azure/
+
+# ---- Local data (each container gets its own volume) ----
+**/data/
+*.sqlite
+*.sqlite-*
+*.db
+
+# ---- Host dependencies / build output (rebuilt inside the image for Linux) ----
+**/node_modules/
+.venv/
+venv/
+**/__pycache__/
+*.pyc
+**/.pytest_cache/
+**/dist/
+coverage/
+*.log
+
+# ---- Not needed at runtime ----
+.git/
+.gitignore
+.claude/
+.vscode/
+.idea/
+docs/
+samples/
+scripts/
+**/test/
+**/tests/
+*.md
+# ...except the RAG sample policy wordings, which the rag-service image seeds from.
+!services/rag-service/corpus/*.md
+docker-compose*.yml
+**/Dockerfile
+.dockerignore

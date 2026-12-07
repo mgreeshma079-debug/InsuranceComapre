@@ -71,7 +71,12 @@ npm test                 # all unit tests (node:test + pytest)
 npm run test:svc -- <service>              # one service
 npm run health           # hit /health on every service
 npm run e2e              # full customer journey through the gateway (needs npm run dev)
+npm run docker:build     # build all images (docker compose; see docs/DOCKER.md)
+npm run docker:push      # push to Docker Hub as $DOCKERHUB_USER/insurecompare-<svc>:$IMAGE_TAG
+npm run docker:up        # run the whole app in containers -> http://localhost:5173
 ```
+Containers: each service has a `Dockerfile` (build context = repo root). Node services listen on `HOST` (default
+127.0.0.1; containers set 0.0.0.0). Compose overrides the `*_URL` vars with container names.
 Python lives in `.venv` at the repo root. Python services run with `PYTHONPATH=libs/py-common`.
 
 ## Conventions

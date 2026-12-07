@@ -148,3 +148,76 @@ def test_status_hides_config_from_customers(client):
     assert customer["configured"] is True and "chat_deployment" not in customer
     staff = client.get("/status", headers=ADMIN).json()
     assert staff["chat_deployment"] == "test-chat" and staff["documents"] >= 14
+
+
+# ---- claim intent + internal retrieval (used by the AI claim flow) -----------------------------------
+def test_claim_intent_detection():
+    from app.text import claim_intent
+    assert claim_intent("I want to file a claim for my hospital bills") == "file"
+    assert claim_intent("help me make a claim") == "file"
+    assert claim_intent("Raise a claim on my policy") == "file"
+    assert claim_intent("Which documents do I need to claim?") == "topic"
+    assert claim_intent("Is cataract covered?") is None
+
+
+def test_file_claim_intent_starts_guided_flow_without_calling_the_model(client, fake_ai):
+    before = len(fake_ai.calls)
+    body = client.post("/ask", headers=as_user(), json={"question": "I want to file a claim"}).json()
+    assert body["action"] == "start_claim" and len(fake_ai.calls) == before and body["id"]
+    staff = client.post("/ask", headers=as_user("agent1", "agent"), json={"question": "I want to file a claim"}).json()
+    assert "action" not in staff  # staff get a normal answer, not the customer flow
+
+
+def test_claim_topic_question_offers_the_flow(client):
+    body = client.post("/ask", headers=as_user(), json={"question": "What documents are needed for a claim?"}).json()
+    assert body["action"] == "offer_claim"
+
+
+def test_retrieve_is_service_only_and_public_only(client):
+    q = {"query": "hospitalisation claim exclusions", "plan_id": "hlt-cedar-max", "category": "health"}
+    assert client.post("/retrieve", headers=INTERNAL, json=q).status_code == 401
+    assert client.post("/retrieve", headers=as_user(), json=q).status_code == 403
+    assert client.post("/retrieve", headers=as_user("admin1", "admin"), json=q).status_code == 403
+    items = client.post("/retrieve", headers=as_user("svc-claims", "service"), json=q).json()["items"]
+    assert items and all("Claims Review SOP" not in i["title"] for i in items)
+    assert all({"ref", "title", "section", "text"} <= i.keys() for i in items)
+
+
+# ---- guardrails -----------------------------------------------------------------------------------
+def test_off_topic_question_is_refused_without_calling_the_model(client, fake_ai):
+    before = len(fake_ai.calls)
+    body = client.post("/ask", headers=as_user(), json={"question": "Write a python script to sort a list"}).json()
+    assert body["blocked"] == "off_topic" and "only help with insurance" in body["answer"] and len(fake_ai.calls) == before
+    # anything mentioning insurance still goes through
+    assert "blocked" not in client.post("/ask", headers=as_user(), json={"question": "Which policy covers cataract?"}).json()
+
+
+def test_model_can_flag_off_topic(client, fake_ai):
+    fake_ai.reply = "OFF_TOPIC"
+    body = client.post("/ask", headers=as_user(), json={"question": "What is the capital of France?"}).json()
+    assert body["blocked"] == "off_topic" and body["grounded"] is False
+
+
+def test_output_guard_removes_promises_and_advice(client, fake_ai):
+    fake_ai.reply = ("Cataract is covered after 24 months [1]. Your claim will definitely be approved [1]. "
+                     "You should take 500 mg paracetamol twice daily [1].")
+    body = client.post("/ask", headers=INTERNAL, json={"question": "cataract waiting period", "plan_id": "hlt-aegis-secure"}).json()
+    assert "24 months" in body["answer"] and "approved" not in body["answer"] and "paracetamol" not in body["answer"]
+
+
+def test_guardrail_dashboard_is_admin_only_and_counts_hits(client):
+    client.post("/ask", headers=as_user(), json={"question": "Tell me a joke"})
+    assert client.get("/guardrails", headers=as_user()).status_code == 403
+    assert client.get("/guardrails", headers=as_user("agent1", "agent")).status_code == 403
+    s = client.get("/guardrails", headers=ADMIN).json()
+    assert s["service"] == "rag-service" and s["total"] >= 1
+    assert any(r["rule"] == "off_topic" for r in s["by_rule"])
+    assert all("Tell me a joke" not in (e["detail"] or "") for e in s["recent"])  # no user text in the log
+
+
+def test_guardrail_unit_rules():
+    from insure_common.guardrails import check_topic, guard_output
+    assert check_topic("Who will win the election?") == "politics"
+    assert check_topic("Does my health policy cover the election day accident?") is None
+    text, hits = guard_output("You will receive the full amount. Room rent is capped at 1% [1].")
+    assert hits == ["promise_of_payment"] and text == "Room rent is capped at 1% [1]."

@@ -57,3 +57,11 @@ def test_list_only_own(client):
     # customers cannot escalate with ?all=true
     items = client.get("/policies?all=true", headers=as_user("lister")).json()["items"]
     assert all(p["user_id"] == "lister" for p in items)
+
+
+def test_buying_requires_verified_kyc(client):
+    from conftest import KYC
+    KYC["no-kyc"] = "DOCUMENT_REQUIRED"
+    r = client.post("/policies", headers=as_user("no-kyc"), json={"quote_id": make_quote(), "nominee": NOMINEE})
+    assert r.status_code == 403 and r.json()["error"] == "kyc_required"
+    assert r.json()["details"]["kyc_status"] == "DOCUMENT_REQUIRED"

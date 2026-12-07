@@ -92,3 +92,22 @@ test('alg=none token rejected', async () => {
   const none = `${enc({ alg: 'none', typ: 'JWT' })}.${enc({ sub: 'x', role: 'admin', iss: 'insure-auth', aud: 'insure-api', exp: 9999999999 })}.`;
   assert.equal((await fetch(`${base}/api/policies`, { headers: { authorization: `Bearer ${none}` } })).status, 401);
 });
+
+test('AI claim endpoints are rate limited, including percent-encoded paths', async () => {
+  const lim = createApp({
+    internalToken: 'gw-test-token',
+    jwks: createLocalJWKSet({ keys: [] }),
+    rateLimits: true,
+    routes: [{ prefix: '/api/claims', target: `http://127.0.0.1:${upstream.address().port}`, auth: 'optional', rewrite: '/claims' }],
+  });
+  const srv = await listen(lim);
+  const url = `http://127.0.0.1:${srv.address().port}/api/claims/drafts/abc%2Fassess`;
+  try {
+    const codes = [];
+    for (let i = 0; i < 21; i += 1) codes.push((await fetch(url, { method: 'POST' })).status);
+    assert.ok(codes.slice(0, 20).every((c) => c !== 429));
+    assert.equal(codes[20], 429);
+    // reads are not limited by the AI limiter
+    assert.notEqual((await fetch(`http://127.0.0.1:${srv.address().port}/api/claims/drafts/abc`)).status, 429);
+  } finally { srv.close(); }
+});

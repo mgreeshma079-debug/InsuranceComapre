@@ -8,7 +8,7 @@ from .security import CurrentUser
 
 
 def call_service(base_url: str, path: str, method: str = "GET", json: Any = None,
-                 user: Optional[CurrentUser] = None, request_id: Optional[str] = None) -> dict:
+                 user: Optional[CurrentUser] = None, request_id: Optional[str] = None, timeout: float = 5.0) -> dict:
     """Synchronous service-to-service call carrying the internal token and (optionally) a user identity."""
     headers = {"x-internal-token": os.getenv("INTERNAL_SERVICE_TOKEN", "")}
     if request_id:
@@ -16,7 +16,7 @@ def call_service(base_url: str, path: str, method: str = "GET", json: Any = None
     if user:
         headers.update({"x-user-id": user.id, "x-user-email": user.email, "x-user-role": user.role})
     try:
-        resp = httpx.request(method, base_url + path, json=json, headers=headers, timeout=5.0)
+        resp = httpx.request(method, base_url + path, json=json, headers=headers, timeout=timeout)
     except httpx.HTTPError as exc:
         raise HttpError(503, "upstream_unavailable", {"upstream": base_url}) from exc
     try:

@@ -25,6 +25,7 @@ def as_user(uid="u1", role="customer"):
 
 
 QUOTES: dict[str, dict] = {}
+KYC: dict[str, str] = {}  # user id -> kyc_status; default VERIFIED
 
 
 def make_quote(expired=False, category="health", details=None) -> str:
@@ -45,5 +46,6 @@ def client():
         return QUOTES[quote_id]
 
     main.fetch_quote = fake_fetch
+    main.fetch_kyc_status = lambda user, request_id: KYC.get(user.id, "VERIFIED")
     with TestClient(main.app) as c:
         yield c

@@ -21,6 +21,12 @@
     "test:svc": "node scripts/test-all.mjs",
     "health": "node scripts/health.mjs",
     "e2e": "node scripts/e2e.mjs",
-    "build:frontend": "npm run build -w frontend"
+    "samples": "node samples/claim-test-pdfs/make.mjs && node samples/kyc-test-pdfs/make.mjs",
+    "build:frontend": "npm run build -w frontend",
+    "docker:build": "docker compose build",
+    "docker:push": "docker compose push",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f --tail=100"
   }
 }

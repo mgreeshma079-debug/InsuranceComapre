@@ -15,6 +15,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from insure_common import CurrentUser, HttpError, call_service, create_app, internal_auth, log, require_roles, require_user
+from insure_common.guardrails import summary as guardrail_summary
 
 from . import pipeline, store
 from .azure_ai import AzureConfig
@@ -48,6 +49,14 @@ class DocumentIn(BaseModel):
     text: str = Field(min_length=50, max_length=300_000)
 
 
+class RetrieveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    query: str = Field(min_length=3, max_length=2000)
+    plan_id: Optional[str] = Field(default=None, pattern=ID_PATTERN)
+    category: Optional[CATEGORY] = None
+    top: int = Field(default=5, ge=1, le=8)
+
+
 class FeedbackIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     ask_id: str = Field(min_length=36, max_length=36)
@@ -69,6 +78,13 @@ def ask(body: AskIn, request: Request, user: Optional[CurrentUser] = Depends(int
             raise HttpError(401, "login_required")
         policy = fetch_policy(body.policy_id, user, request.state.request_id)
     return pipeline.answer(body.question, user, plan_id=body.plan_id, category=body.category, policy=policy)
+
+
+@app.post("/retrieve")
+def retrieve(body: RetrieveIn, _svc: CurrentUser = Depends(require_roles("service"))):
+    """Internal only (service role): public policy clauses for claims-service's eligibility check. Not routed by the gateway
+    for browsers, because the gateway only forwards customer/agent/admin roles."""
+    return {"items": pipeline.retrieve(body.query, plan_id=body.plan_id, category=body.category, top=body.top)}
 
 
 @app.post("/feedback", status_code=201)
@@ -126,6 +142,13 @@ def seed_corpus(created_by: str) -> dict:
 def seed(admin: CurrentUser = Depends(require_roles("admin"))):
     """Load the bundled sample wordings (idempotent: unchanged files are skipped)."""
     return seed_corpus(admin.id)
+
+
+@app.get("/guardrails")
+def guardrails(_admin: CurrentUser = Depends(require_roles("admin"))):
+    """Guardrail hits (off-topic, injection, ungrounded answers, removed amounts, output safety) for the admin dashboard."""
+    with store.connect() as conn:
+        return guardrail_summary(conn, SERVICE)
 
 
 @app.get("/status")

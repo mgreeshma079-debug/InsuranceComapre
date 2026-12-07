@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from insure_common import db
+from insure_common.guardrails import GUARDRAIL_SCHEMA
 
 DB = db.db_path(str(Path(__file__).resolve().parent.parent))
 
@@ -78,7 +79,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 
 
 def connect():
-    return db.connect(DB, SCHEMA)
+    return db.connect(DB, SCHEMA + GUARDRAIL_SCHEMA)
 
 
 def content_hash(text: str) -> str:

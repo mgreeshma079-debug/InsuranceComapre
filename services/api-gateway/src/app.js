@@ -20,7 +20,8 @@ export const ROUTES = [
   { prefix: '/api/users', target: env('USER_URL', 'http://127.0.0.1:8101'), auth: 'required' },
   { prefix: '/api/policies', target: env('POLICY_URL', 'http://127.0.0.1:8003'), auth: 'required', rewrite: '/policies' },
   { prefix: '/api/payments', target: env('PAYMENT_URL', 'http://127.0.0.1:8103'), auth: 'required', rewrite: '/payments' },
-  { prefix: '/api/claims', target: env('CLAIMS_URL', 'http://127.0.0.1:8004'), auth: 'required', rewrite: '/claims' },
+  // Longer timeout: the AI claim assistant analyses uploaded PDFs and pre-assesses claims on Azure AI Foundry.
+  { prefix: '/api/claims', target: env('CLAIMS_URL', 'http://127.0.0.1:8004'), auth: 'required', rewrite: '/claims', timeoutMs: 90_000 },
   { prefix: '/api/notifications', target: env('NOTIFICATION_URL', 'http://127.0.0.1:8104'), auth: 'required', rewrite: '/notifications' },
   // RAG assistant: anonymous users may ask about plans; identity is forwarded when present (needed for "my policy").
   // LLM + embedding calls are slower than CRUD, hence the longer proxy timeout.
@@ -47,6 +48,9 @@ export function createApp({ routes = ROUTES, jwks, internalToken = process.env.I
 
   const app = express();
   app.disable('x-powered-by');
+  // Behind the frontend's nginx (docker compose) every request arrives from the proxy's IP. TRUST_PROXY=1 makes
+  // req.ip the real client (the last X-Forwarded-For hop), so rate limits stay per client. Unset in native dev.
+  if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: allowedOrigins, credentials: true, allowedHeaders: ['content-type', 'authorization', 'idempotency-key', 'x-request-id'] }));
   app.use((req, res, next) => {
@@ -64,6 +68,19 @@ export function createApp({ routes = ROUTES, jwks, internalToken = process.env.I
     app.use(['/api/auth/login', '/api/auth/register'], rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'rate_limited' } }));
     // Each RAG question costs Azure AI tokens: cap per client to protect the budget.
     app.use('/api/rag/ask', rateLimit({ windowMs: 60_000, limit: 15, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'rate_limited' } }));
+    // Claim document analysis and assessment spend AI tokens. Every POST under the drafts prefix counts. Matching on the
+    // sub-path would let percent-encoded variants (%2F, %61ssess) slip past, because the service decodes them.
+    const claimAiLimit = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'rate_limited' } });
+    app.use('/api/claims/drafts', (req, res, next) => (req.method === 'POST' ? claimAiLimit(req, res, next) : next()));
+    // KYC document checks and appeals also call the AI.
+    const kycAiLimit = rateLimit({ windowMs: 60_000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false, message: { error: 'rate_limited' } });
+    app.use('/api/users/me/kyc', (req, res, next) => (req.method === 'POST' ? kycAiLimit(req, res, next) : next()));
+    app.use('/api/claims', (req, res, next) => {
+      if (req.method !== 'POST') return next();
+      let p;
+      try { p = decodeURIComponent(req.path); } catch { p = 'appeal'; } // malformed encoding: rate-limit it, never crash
+      return /appeal|supplementary/i.test(p) ? claimAiLimit(req, res, next) : next();
+    });
   }
 
   app.get('/health', (_req, res) => res.json({ status: 'ok', service: NAME }));
@@ -129,5 +146,11 @@ export function createApp({ routes = ROUTES, jwks, internalToken = process.env.I
   }
 
   app.use((_req, res) => res.status(404).json({ error: 'not_found' }));
+  // Last resort: never leak a stack trace (Express's default handler would in development).
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, _next) => {
+    log(NAME, 'error', 'gateway error', { err: err?.message, requestId: req.id });
+    if (!res.headersSent) res.status(err?.status === 400 ? 400 : 500).json({ error: err?.status === 400 ? 'bad_request' : 'internal_error' });
+  });
   return app;
 }

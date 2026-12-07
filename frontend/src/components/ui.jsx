@@ -44,7 +44,8 @@ export function Empty({ icon, title, children }) {
 const LABELS = {
   PENDING_PAYMENT: 'Pending payment', ACTIVE: 'Active', CANCELLED: 'Cancelled', EXPIRED: 'Expired',
   SUBMITTED: 'Submitted', FLAGGED: 'Under review', APPROVED: 'Approved', REJECTED: 'Rejected', SETTLED: 'Settled',
-  CAPTURED: 'Paid', FAILED: 'Failed', PROCESSING: 'Processing', REFUND_PENDING: 'Refund pending', VERIFIED: 'Verified', PENDING: 'Pending',
+  CAPTURED: 'Paid', FAILED: 'Failed', PROCESSING: 'Processing', REFUND_PENDING: 'Refund pending', VERIFIED: 'Verified', PENDING: 'Not started',
+  DOCUMENT_REQUIRED: 'ID proof needed', IN_REVIEW: 'Under review',
 };
 export function Badge({ status, staff = false }) {
   const label = status === 'FLAGGED' && staff ? 'Flagged' : LABELS[status] || status;

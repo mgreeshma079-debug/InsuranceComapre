@@ -8,33 +8,29 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
+import { HttpError, log } from './core.js';
+
 export { z };
+export { HttpError, log };
+export { maskPii, looksLikeInjection } from './pii.js';
+export { azureChat, aiConfigured, azureChatConfig, azureChatUrl } from './ai.js';
+export { GUARDRAIL_SCHEMA, recordGuardrail, guardrailSummary } from './guardrails.js';
 
-export class HttpError extends Error {
-  constructor(status, code, details) {
-    super(code);
-    this.status = status;
-    this.details = details;
-  }
-}
-
-const REDACT = /(password|token|authorization|cvv|card|pan|secret)/i;
-function redact(obj) {
-  if (!obj || typeof obj !== 'object') return obj;
-  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, REDACT.test(k) ? '[redacted]' : v]));
-}
-
-export function log(service, level, msg, extra = {}) {
-  if (process.env.LOG_SILENT === '1') return;
-  console.log(JSON.stringify({ ts: new Date().toISOString(), service, level, msg, ...redact(extra) }));
-}
-
-export function createServiceApp(name) {
+/**
+ * largeJsonPaths: { '/exact/path': '8mb' } raises the JSON body limit for POST requests to that exact path only.
+ * Every other request keeps the 100kb default.
+ */
+export function createServiceApp(name, { largeJsonPaths = {} } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
   app.use(helmet());
-  app.use(express.json({ limit: '100kb' }));
+  const defaultJson = express.json({ limit: '100kb' });
+  const largeJson = new Map(Object.entries(largeJsonPaths).map(([p, limit]) => [p, express.json({ limit })]));
+  app.use((req, res, next) => {
+    const parser = req.method === 'POST' ? largeJson.get(req.path) : undefined;
+    return (parser || defaultJson)(req, res, next);
+  });
   app.use((req, res, next) => {
     req.id = req.get('x-request-id') || crypto.randomUUID();
     res.set('x-request-id', req.id);
@@ -135,6 +131,7 @@ export async function callService(baseUrl, urlPath, { method = 'GET', body, user
   return data;
 }
 
-export function startServer(app, name, port) {
-  return app.listen(port, '127.0.0.1', () => log(name, 'info', `listening on http://127.0.0.1:${port}`));
+// Loopback by default (native dev). Containers set HOST=0.0.0.0 so other containers on the private network can reach it.
+export function startServer(app, name, port, host = process.env.HOST || '127.0.0.1') {
+  return app.listen(port, host, () => log(name, 'info', `listening on http://${host}:${port}`));
 }

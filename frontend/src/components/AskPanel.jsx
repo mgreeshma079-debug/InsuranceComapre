@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { api, errorText } from '../api.js';
+import ClaimAssistant from './ClaimAssistant.jsx';
 import Icon from './Icon.jsx';
 
 const FRIENDLY = {
@@ -17,12 +18,23 @@ function AnswerText({ text }) {
   return <p className="ask-answer">{parts.map((p, i) => (/^\[(\d{1,2}|P)\]$/.test(p) ? <sup key={i} className="cite">{p.slice(1, -1)}</sup> : p))}</p>;
 }
 
-function Turn({ turn }) {
+function Turn({ turn, onStartClaim, policyId, onClaimFiled }) {
   const [rated, setRated] = useState(null);
   const rate = async (helpful) => {
     setRated(helpful);
     try { await api('/rag/feedback', { method: 'POST', body: { ask_id: turn.a.id, helpful } }); } catch { /* best effort */ }
   };
+  if (turn.a.action === 'start_claim') {
+    return (
+      <div className="ask-turn">
+        <div className="ask-q"><Icon name="user" size={15} />{turn.q}</div>
+        <div className="ask-a claim-flow">
+          <p className="ask-answer">{turn.a.answer}</p>
+          <ClaimAssistant policyId={policyId} onDone={onClaimFiled} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="ask-turn">
       <div className="ask-q"><Icon name="user" size={15} />{turn.q}</div>
@@ -36,6 +48,9 @@ function Turn({ turn }) {
               </li>
             ))}
           </ol>
+        )}
+        {turn.a.action === 'offer_claim' && (
+          <button type="button" className="btn small" style={{ marginTop: '.7rem' }} onClick={onStartClaim}><Icon name="claim" size={16} />Start a claim with the assistant</button>
         )}
         <div className="ask-foot">
           <span className="small muted">{turn.a.grounded ? 'Answer based only on the policy documents shown.' : 'No matching clause found.'}</span>
@@ -52,10 +67,19 @@ function Turn({ turn }) {
  * Ask questions answered from policy wordings (rag-service via the gateway).
  * context: { category?, plan_id?, policy_id? }  plans: optional [{id, label}] to narrow to one plan.
  */
-export default function AskPanel({ title = 'Ask about your cover', subtitle, context = {}, suggestions = [], plans }) {
+const CLAIM_INTRO = "I can help you file a claim. I'll ask for a few details, then for each document your claim needs. "
+  + "I'll check every document as you upload it and tell you whether the claim looks eligible before you send it to our claims team.";
+const claimTurn = () => ({ q: 'I want to file a claim', a: { id: `claim-${Date.now()}`, answer: CLAIM_INTRO, action: 'start_claim', citations: [], grounded: false } });
+
+/**
+ * startClaim: open the guided claim flow straight away (e.g. from a policy's "File claim" button).
+ * onClaimFiled(claim): called after the customer submits a claim from the flow.
+ */
+export default function AskPanel({ title = 'Ask about your cover', subtitle, context = {}, suggestions = [], plans, startClaim = false, onClaimFiled }) {
   const [question, setQuestion] = useState('');
   const [planId, setPlanId] = useState('');
-  const [turns, setTurns] = useState([]);
+  const [turns, setTurns] = useState(() => (startClaim ? [claimTurn()] : []));
+  const startClaimFlow = () => setTurns((t) => (t.some((x) => x.a.action === 'start_claim') ? t : [claimTurn(), ...t]));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const inputRef = useRef(null);
@@ -68,7 +92,10 @@ export default function AskPanel({ title = 'Ask about your cover', subtitle, con
     try {
       const body = { question: text, ...context, ...(planId ? { plan_id: planId } : {}) };
       const a = await api('/rag/ask', { method: 'POST', body });
-      setTurns((t) => [{ q: text, a }, ...t].slice(0, 5));
+      // Keep the last 5 answers, but never drop an in-progress claim flow.
+      setTurns((t) => (a.action === 'start_claim' && t.some((x) => x.a.action === 'start_claim')
+        ? t
+        : [{ q: text, a }, ...t].filter((x, i) => i < 5 || x.a.action === 'start_claim')));
       setQuestion('');
     } catch (err) {
       setError(err);
@@ -102,7 +129,7 @@ export default function AskPanel({ title = 'Ask about your cover', subtitle, con
       )}
       {error && <div className="alert" style={{ marginTop: '.8rem' }}><Icon name="alert" size={18} />{FRIENDLY[error.message] || errorText(error)}</div>}
       {busy && <div className="skeleton" style={{ height: 70, marginTop: '.9rem' }} />}
-      {turns.map((t) => <Turn key={t.a.id} turn={t} />)}
+      {turns.map((t) => <Turn key={t.a.id} turn={t} onStartClaim={startClaimFlow} policyId={context.policy_id} onClaimFiled={onClaimFiled} />)}
       <p className="small muted" style={{ margin: '.8rem 0 0' }}>AI answers can be wrong. The policy wording and your insurer's decision are final. Prices always come from your quote.</p>
     </section>
   );

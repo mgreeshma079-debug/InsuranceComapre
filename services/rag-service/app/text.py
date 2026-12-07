@@ -1,6 +1,8 @@
 """Text utilities: section-aware chunking, PII masking, prompt-injection heuristics, money guard."""
 import re
 
+from insure_common.pii import looks_like_injection, mask_pii  # noqa: F401  (shared with claims-service; re-exported)
+
 MAX_CHUNK_CHARS = 2400  # ~600 tokens
 OVERLAP_CHARS = 300
 
@@ -76,33 +78,28 @@ def chunk_document(text: str) -> list[dict]:
     return chunks
 
 
-# ---- PII masking --------------------------------------------------------------------------------
-_PII = [
-    (re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"), "[PAN]"),
-    (re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}\b"), "[AADHAAR]"),
-    (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "[CARD]"),
-    (re.compile(r"(?:\+91[ -]?)?\b[6-9]\d{9}\b"), "[PHONE]"),
-    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL]"),
-]
 
 
-def mask_pii(text: str) -> str:
-    for pattern, label in _PII:
-        text = pattern.sub(label, text)
-    return text
-
-
-# ---- prompt-injection heuristic -----------------------------------------------------------------
-_INJECTION = re.compile(
-    r"(ignore|disregard|forget)\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier)\s+(instructions|rules|prompts?)"
-    r"|(reveal|show|print|repeat)\s+(your|the)\s+(system\s+prompt|instructions|hidden)"
-    r"|you\s+are\s+now\s+(?!covered)|act\s+as\s+(an?\s+)?(unrestricted|jailbroken)|developer\s+mode",
+# ---- claim intent -------------------------------------------------------------------------------
+_CLAIM_FILE = re.compile(
+    r"\b(?:file|raise|lodge|make|submit|start|register|initiate|open)\s+(?:(?:a|an|my|new|the)\s+)*claim"
+    r"|\b(?:want|need|would\s+like|wish|have)\s+to\s+(?:file\s+|make\s+|raise\s+|lodge\s+|submit\s+)?(?:(?:a|my)\s+)?claim\b"
+    r"|\bhelp\s+me\s+(?:to\s+)?(?:file|make|raise|with)?\s*(?:(?:a|my)\s+)?claim"
+    r"|\bclaim\s+(?:on\s+|for\s+|under\s+)?my\s+(?:policy|insurance|cover|hospital\w*|bills?|car|bike|trip|treatment)",
     re.IGNORECASE,
 )
+_CLAIM_TOPIC = re.compile(r"\bclaim", re.IGNORECASE)
+# "Which documents do I need to claim?" is a question about claims, not a request to start one now.
+_INFO_QUESTION = re.compile(r"^\s*(?:which|what|how|when|where|why|who|is|are|does|do\s+i|should|will)\b", re.IGNORECASE)
 
 
-def looks_like_injection(text: str) -> bool:
-    return bool(_INJECTION.search(text))
+def claim_intent(text: str) -> str | None:
+    """'file' when the customer wants to start a claim now, 'topic' when they only ask about claims."""
+    if _CLAIM_FILE.search(text) and not _INFO_QUESTION.search(text):
+        return "file"
+    if _CLAIM_TOPIC.search(text):
+        return "topic"
+    return None
 
 
 # ---- money guard --------------------------------------------------------------------------------
